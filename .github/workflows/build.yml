@@ -1,9 +1,5 @@
-name: Build NooversVisuals
-
-on:
-  push:
-    branches: [ main, master ]
-  workflow_dispatch:
+name: build
+on: [push, workflow_dispatch]
 
 jobs:
   build:
@@ -11,16 +7,58 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Unzip sources
+        run: |
+          unzip -o '*.zip'
+          echo "=== Files after unzip ==="
+          ls -la
+
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
+        with: { distribution: temurin, java-version: 25 }
 
-      - run: chmod +x gradlew
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 9.6.0 }
 
-      - run: ./gradlew build --no-daemon
+      - name: Build mod
+        run: gradle build --no-daemon --stacktrace
+
+      - name: Download extra mods from Modrinth
+        run: |
+          mkdir -p build/libs
+          cat > "$RUNNER_TEMP/mods.py" <<'PY'
+          import json, os, sys, urllib.parse, urllib.request
+          OUT = sys.argv[1]
+          WANTED = ["fabric-api", "sodium", "lithium", "ferrite-core", "immediatelyfast", "entityculling",
+                    "appleskin", "jade", "mouse-tweaks", "jei", "shulkerboxtooltip", "xaeros-minimap"]
+          QUERY = urllib.parse.urlencode({"game_versions": '["26.3"]', "loaders": '["fabric"]'})
+          done = set()
+          def get(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "NooversVisuals-build"})
+              return urllib.request.urlopen(req, timeout=60).read()
+          def add(project):
+              try:
+                  versions = json.loads(get(f"https://api.modrinth.com/v2/project/{project}/version?{QUERY}"))
+                  if not versions:
+                      print("SKIP (no 26.3):", project); return
+                  v = versions[0]
+                  if v["project_id"] in done: return
+                  done.add(v["project_id"])
+                  f = next((f for f in v["files"] if f["primary"]), v["files"][0])
+                  name = os.path.basename(f["filename"])
+                  if not name.endswith(".jar"): return
+                  open(os.path.join(OUT, name), "wb").write(get(f["url"]))
+                  print("OK:", name)
+                  for d in v.get("dependencies", []):
+                      if d["dependency_type"] == "required" and d["project_id"]: add(d["project_id"])
+              except Exception as e:
+                  print("SKIP:", project, e)
+          for p in WANTED: add(p)
+          PY
+          python3 "$RUNNER_TEMP/mods.py" build/libs
 
       - uses: actions/upload-artifact@v4
         with:
-          name: NooversVisuals
+          name: NooversVisuals-2.0
           path: build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 7
