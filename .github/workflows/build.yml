@@ -10,8 +10,46 @@ jobs:
       - name: Unzip sources
         run: |
           unzip -o '*.zip'
-          echo "=== Files after unzip ==="
           ls -la
+
+      - name: Write fixed build.gradle
+        run: |
+          cat > build.gradle <<'EOF'
+          buildscript {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  mavenCentral()
+              }
+              dependencies {
+                  classpath 'net.fabricmc:fabric-loom:1.17'
+              }
+          }
+          apply plugin: 'fabric-loom'
+
+          version = project.mod_version
+          group = project.maven_group
+          base { archivesName = project.archives_base_name }
+
+          repositories {
+              maven { url = 'https://maven.fabricmc.net/' }
+              mavenCentral()
+          }
+
+          dependencies {
+              minecraft "com.mojang:minecraft:${project.minecraft_version}"
+              mappings loom.officialMojangMappings()
+              modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+              modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+          }
+
+          processResources {
+              inputs.property "version", project.version
+              filesMatching("fabric.mod.json") { expand "version": project.version }
+          }
+
+          tasks.withType(JavaCompile).configureEach { it.options.release = 25 }
+          java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
+          EOF
 
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 25 }
