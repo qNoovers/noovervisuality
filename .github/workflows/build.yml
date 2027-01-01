@@ -12,8 +12,22 @@ jobs:
           unzip -o '*.zip'
           ls -la
 
-      - name: Write fixed build.gradle
+      - name: Write build.gradle with real Loom version
         run: |
+          LOOM=$(python3 - <<'PY'
+          import re, urllib.request
+          url = "https://maven.fabricmc.net/net/fabricmc/fabric-loom/maven-metadata.xml"
+          data = urllib.request.urlopen(url, timeout=60).read().decode()
+          vs = re.findall(r"<version>([^<]+)</version>", data)
+          def key(v):
+              return tuple(int(p) if p.isdigit() else 0 for p in v.replace("-", ".").split("."))
+          cand = [v for v in vs if v.startswith("1.17") and "SNAPSHOT" not in v]
+          if not cand:
+              cand = [v for v in vs if v.startswith("1.17")] or vs
+          print(max(cand, key=key))
+          PY
+          )
+          echo "Using Loom version: $LOOM"
           cat > build.gradle <<'EOF'
           buildscript {
               repositories {
@@ -21,7 +35,7 @@ jobs:
                   mavenCentral()
               }
               dependencies {
-                  classpath 'net.fabricmc:fabric-loom:1.17'
+                  classpath 'net.fabricmc:fabric-loom:@LOOM@'
               }
           }
           apply plugin: 'fabric-loom'
@@ -50,6 +64,9 @@ jobs:
           tasks.withType(JavaCompile).configureEach { it.options.release = 25 }
           java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
           EOF
+          sed -i "s/@LOOM@/$LOOM/" build.gradle
+          echo "=== build.gradle ==="
+          cat build.gradle
 
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 25 }
